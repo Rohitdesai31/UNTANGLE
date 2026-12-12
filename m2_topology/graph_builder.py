@@ -167,12 +167,13 @@ def build_process_connections(lines, associations):
     connects_from / connects_to associations.
 
     Instrument lines are intentionally excluded.
+    Preserve multiple associations for each process line.
     """
 
     process_line_ids = {
         line.get("id")
         for line in lines
-        if line.get("line_type") == "process"
+        if line.get("id") and line.get("line_type") == "process"
     }
 
     connections = {}
@@ -195,16 +196,15 @@ def build_process_connections(lines, associations):
         connections.setdefault(
             line_id,
             {
-                "source": None,
-                "target": None,
+                "source": [],
+                "target": [],
             },
         )
 
-        if relation == "connects_from":
-            connections[line_id]["source"] = symbol_id
+        key = "source" if relation == "connects_from" else "target"
 
-        elif relation == "connects_to":
-            connections[line_id]["target"] = symbol_id
+        if symbol_id not in connections[line_id][key]:
+            connections[line_id][key].append(symbol_id)
 
     return connections
 
@@ -245,16 +245,16 @@ def _build_line_graph_helpers(lines, associations):
 
 def build_edges(lines, associations, node_ids):
     """
-    Create process edges only when both endpoints are known.
+    Create process edges only when a line has exactly
+    one known source and one known target.
 
     Supports:
-    - Direct process lines with both connects_from and connects_to endpoints.
+    - Direct process lines with single known source and target endpoints.
     - Multi-segment orthogonal process lines linked via connects_line / taps_line
       when tracing from one known symbol reaches a distinct symbol.
 
-    IMPORTANT:
-    A process line with only one reachable endpoint is NOT connected
-    artificially. It is reported as unresolved.
+    Missing, ambiguous, or invalid endpoints are reported with reasons.
+    Branches must be handled by topology/junction logic without inventing connections.
     """
 
     process_connections = build_process_connections(
@@ -270,29 +270,64 @@ def build_edges(lines, associations, node_ids):
     edges = []
     unresolved_lines = []
     seen_pairs = set()
+    unresolved_reasons = {}
+
+    # Prevent duplicate unresolved line IDs.
+    unresolved_line_ids = set()
+
+    def mark_unresolved(line_id, reason):
+        """Record an unresolved line and its reason."""
+        if line_id is None:
+            return
+
+        if line_id not in unresolved_line_ids:
+            unresolved_lines.append(line_id)
+            unresolved_line_ids.add(line_id)
+
+        unresolved_reasons.setdefault(line_id, []).append(reason)
 
     for line in lines:
 
+        # Only process lines are handled here.
         if line.get("line_type") != "process":
             continue
 
         line_id = line.get("id")
 
+        # A process line without an ID cannot be tracked reliably.
+        if not line_id:
+            continue
+
         connection = process_connections.get(
             line_id,
             {
-                "source": None,
-                "target": None,
+                "source": [],
+                "target": [],
             },
         )
 
-        source = connection.get("source")
-        target = connection.get("target")
+        sources = connection.get("source") or []
+        targets = connection.get("target") or []
+
+        # Support both lists and older single-ID values.
+        if not isinstance(sources, list):
+            sources = [sources]
+
+        if not isinstance(targets, list):
+            targets = [targets]
+
+        # Remove empty and duplicate endpoint IDs.
+        sources = list(dict.fromkeys(
+            source for source in sources if source
+        ))
+        targets = list(dict.fromkeys(
+            target for target in targets if target
+        ))
 
         # Attempt multi-segment orthogonal pipe tracing if one endpoint is open
         # and linked to another non-instrument segment.
-        if (bool(source) ^ bool(target)) and line_id in line_links:
-            known_sym = source or target
+        if (len(sources) + len(targets) == 1) and line_id in line_links:
+            known_sym = sources[0] if sources else targets[0]
             visited = {line_id}
             queue = deque(line_links.get(line_id, set()))
             reached_sym = None
@@ -323,31 +358,75 @@ def build_edges(lines, associations, node_ids):
                             queue.append(nxt)
 
             if reached_sym:
-                if source and not target:
-                    target = reached_sym
-                elif target and not source:
-                    source = reached_sym
+                if sources and not targets:
+                    targets.append(reached_sym)
+                elif targets and not sources:
+                    sources.append(reached_sym)
 
-        # ----------------------------------------------------
-        # Unresolved process line
-        # ----------------------------------------------------
-
-        if not source or not target:
-            unresolved_lines.append(line_id)
+        # Missing endpoint associations.
+        if not sources and not targets:
+            mark_unresolved(
+                line_id,
+                "Missing both source and target associations",
+            )
             continue
 
-        # ----------------------------------------------------
-        # Invalid endpoint
-        # ----------------------------------------------------
+        if not sources:
+            mark_unresolved(
+                line_id,
+                "Missing source association",
+            )
+            continue
 
-        if source not in node_ids or target not in node_ids or source == target:
-            unresolved_lines.append(line_id)
+        if not targets:
+            mark_unresolved(
+                line_id,
+                "Missing target association",
+            )
+            continue
+
+        # Multiple endpoints may indicate a branch or ambiguity.
+        # Do not create all-to-all connections automatically.
+        if len(sources) > 1 or len(targets) > 1:
+            mark_unresolved(
+                line_id,
+                "Multiple sources or targets; topology resolution required",
+            )
+            continue
+
+        source = sources[0]
+        target = targets[0]
+
+        # Validate endpoint IDs against known graph nodes.
+        invalid_endpoints = []
+
+        if source not in node_ids:
+            invalid_endpoints.append(f"source '{source}'")
+
+        if target not in node_ids:
+            invalid_endpoints.append(f"target '{target}'")
+
+        if invalid_endpoints:
+            mark_unresolved(
+                line_id,
+                "Endpoint not found in node IDs: "
+                + ", ".join(invalid_endpoints),
+            )
+            continue
+
+        # Prevent a self-loop caused by an invalid association.
+        if source == target:
+            mark_unresolved(
+                line_id,
+                "Source and target refer to the same node",
+            )
             continue
 
         if (source, target) in seen_pairs:
             continue
         seen_pairs.add((source, target))
 
+        # Create an edge only when endpoint references are valid.
         edges.append(
             {
                 "id": f"EDGE-{len(edges) + 1:03d}",
@@ -358,10 +437,11 @@ def build_edges(lines, associations, node_ids):
                 "page": line.get("page"),
                 "confidence": line.get("confidence"),
                 "validated": False,
+                "validation_status": "needs_connection_validation",
             }
         )
 
-    return edges, unresolved_lines
+    return edges, unresolved_lines, unresolved_reasons
 
 
 def build_instrument_edges(lines, associations, nodes, existing_pairs):
@@ -495,25 +575,34 @@ def create_networkx_graph(nodes, edges):
 # EDGE VALIDATION
 # ============================================================
 
+
 def validate_edges(edges, node_ids):
     """
-    Basic endpoint validation.
+    Validate node references only.
 
-    Detailed topology validation is handled separately by
-    topology_validator.py.
+    This does not prove physical connectivity.
     """
 
     for edge in edges:
         source_exists = edge.get("source") in node_ids
         target_exists = edge.get("target") in node_ids
 
-        edge["validated"] = (
-            source_exists
-            and target_exists
+        edge["endpoint_ids_valid"] = (
+            source_exists and target_exists
         )
 
-    return edges
+        # Physical connection validation requires additional
+        # geometric or independently validated evidence.
+        edge["validated"] = False
 
+        if not edge["endpoint_ids_valid"]:
+            edge["validation_status"] = "invalid_node_reference"
+        elif edge.get("validation_status") is None:
+            edge["validation_status"] = (
+                "needs_connection_validation"
+            )
+
+    return edges
 
 # ============================================================
 # IO VALIDATION
@@ -561,6 +650,9 @@ def validate_io(nodes, io_list):
 # ============================================================
 # MAIN GRAPH BUILDER
 # ============================================================
+# ============================================================
+# MAIN GRAPH BUILDER
+# ============================================================
 
 def build_graph(
     symbols,
@@ -582,13 +674,10 @@ def build_graph(
     """
 
     # --------------------------------------------------------
-    # 1. Nodes
+    # 1. Build nodes
     # --------------------------------------------------------
 
-    nodes = build_nodes(
-        symbols,
-        io_list,
-    )
+    nodes = build_nodes(symbols, io_list)
 
     node_ids = {
         node["id"]
@@ -596,10 +685,14 @@ def build_graph(
     }
 
     # --------------------------------------------------------
-    # 2. Process edges & instrument signal edges
+    # 2. Build process edges & instrument signal edges
     # --------------------------------------------------------
 
-    process_edges, unresolved_process_lines = build_edges(
+    (
+        process_edges,
+        unresolved_process_lines,
+        unresolved_reasons,
+    ) = build_edges(
         lines,
         associations,
         node_ids,
@@ -622,6 +715,11 @@ def build_graph(
     # Record candidates that were not classified as process/instrument lines
     # (excluding mixed equipment-to-instrument lines already captured as signal edges).
     captured_line_ids = {e.get("line_id") for e in edges if e.get("line_id")}
+
+    # --------------------------------------------------------
+    # 3. Identify unclassified lines
+    # --------------------------------------------------------
+
     unclassified_lines = [
         line.get("id")
         for line in lines
@@ -631,25 +729,13 @@ def build_graph(
     ]
 
     # --------------------------------------------------------
-    # 3. Basic edge validation
+    # 4. Validate edge endpoint IDs
     # --------------------------------------------------------
 
-    edges = validate_edges(
-        edges,
-        node_ids,
-    )
+    edges = validate_edges(edges, node_ids)
 
     # --------------------------------------------------------
-    # 4. NetworkX directed graph
-    # --------------------------------------------------------
-
-    nx_graph = create_networkx_graph(
-        nodes,
-        edges,
-    )
-
-    # --------------------------------------------------------
-    # 5. Flow direction
+    # 5. Determine flow direction
     # --------------------------------------------------------
 
     flow_graph = {
@@ -683,13 +769,22 @@ def build_graph(
             edge["flow_direction"] = "forward"
 
     # --------------------------------------------------------
-    # 6. Junction detection
+    # 6. Create NetworkX directed graph
+    # --------------------------------------------------------
+
+    nx_graph = create_networkx_graph(
+        nodes,
+        edges,
+    )
+
+    # --------------------------------------------------------
+    # 7. Detect junctions
     # --------------------------------------------------------
 
     junctions = detect_junctions(lines)
 
     # --------------------------------------------------------
-    # 7. Pump patterns
+    # 8. Detect pump patterns
     # --------------------------------------------------------
 
     pattern_graph = {
@@ -700,16 +795,13 @@ def build_graph(
     pump_patterns = detect_pump_patterns(pattern_graph)
 
     # --------------------------------------------------------
-    # 8. IO validation
+    # 9. Validate IO tags
     # --------------------------------------------------------
 
-    io_validation = validate_io(
-        nodes,
-        io_list,
-    )
+    io_validation = validate_io(nodes, io_list)
 
     # --------------------------------------------------------
-    # 9. Final graph object
+    # 10. Create final graph object
     # --------------------------------------------------------
 
     graph = {
@@ -739,12 +831,12 @@ def build_graph(
             "io_duplicate_tags": io_validation["duplicate_io_tags"],
 
             "unresolved_process_lines": unresolved_process_lines,
+            "unresolved_process_line_reasons": unresolved_reasons,
             "unclassified_lines": unclassified_lines,
         },
     }
 
     return graph
-
 
 # ============================================================
 # BUILD FROM FILES

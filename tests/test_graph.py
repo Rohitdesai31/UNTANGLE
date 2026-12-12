@@ -24,7 +24,7 @@ def test_unknown_lines_do_not_create_process_edges():
         },
     ]
 
-    edges, unresolved = build_edges(lines, associations, {"A", "B"})
+    edges, unresolved, _ = build_edges(lines, associations, {"A", "B"})
 
     assert edges == []
     assert unresolved == []
@@ -47,7 +47,7 @@ def test_process_line_with_missing_endpoint_is_unresolved():
         }
     ]
 
-    edges, unresolved = build_edges(lines, associations, {"A", "B"})
+    edges, unresolved, _ = build_edges(lines, associations, {"A", "B"})
 
     assert edges == []
     assert unresolved == ["L1"]
@@ -76,7 +76,7 @@ def test_process_edge_requires_two_valid_endpoints():
         },
     ]
 
-    edges, unresolved = build_edges(lines, associations, {"A", "B"})
+    edges, unresolved, _ = build_edges(lines, associations, {"A", "B"})
 
     assert len(edges) == 1
     assert edges[0]["source"] == "A"
@@ -107,7 +107,7 @@ def test_process_line_with_nonexistent_endpoint_is_unresolved():
         },
     ]
 
-    edges, unresolved = build_edges(lines, associations, {"A", "B"})
+    edges, unresolved, _ = build_edges(lines, associations, {"A", "B"})
 
     assert edges == []
     assert unresolved == ["L1"]
