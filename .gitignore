@@ -12,3 +12,15 @@ data/reports/*
 !data/intermediate/.gitkeep
 !data/outputs/.gitkeep
 !data/reports/.gitkeep
+
+data/jobs/*
+!data/jobs/.gitkeep
+data - Copy/
+Ultralytics/
+runs/
+*.bak
+*.backup
+*.patch
+*.zip
+pipeline_error.txt
+.pytest_cache/

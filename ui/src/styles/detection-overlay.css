@@ -1,0 +1,119 @@
+.ut-detection-overlay {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 20;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.ut-detection-symbol {
+  border: 2px solid rgba(37, 99, 235, 0.85);
+  background: rgba(37, 99, 235, 0.07);
+  cursor: pointer;
+}
+
+.ut-detection-symbol:hover {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.16);
+  box-shadow:
+    0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+
+.ut-detection-symbol.is-selected {
+  z-index: 50;
+  border: 3px solid #dc2626;
+  background: rgba(220, 38, 38, 0.12);
+  box-shadow:
+    0 0 0 4px rgba(220, 38, 38, 0.08),
+    0 0 22px rgba(220, 38, 38, 0.35);
+}
+
+.ut-detection-ocr {
+  z-index: 21;
+  border: 1px dashed rgba(234, 179, 8, 0.7);
+  background: rgba(250, 204, 21, 0.04);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.ut-detection-ocr:hover {
+  border: 1.5px solid rgba(234, 179, 8, 0.95);
+  background: rgba(250, 204, 21, 0.16);
+  z-index: 35;
+}
+
+.ut-detection-label {
+  position: absolute;
+  top: -22px;
+  left: -2px;
+  max-width: 220px;
+  overflow: hidden;
+  border-radius: 4px;
+  padding: 3px 6px;
+  color: white;
+  background: rgba(15, 23, 42, 0.94);
+  font-family: monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+
+.ut-detection-symbol .ut-detection-label {
+  border-left: 2px solid #2563eb;
+}
+
+.ut-detection-symbol.is-selected .ut-detection-label {
+  border-left-color: #dc2626;
+  background: rgba(127, 29, 29, 0.94);
+}
+
+/* Hide OCR text labels by default to prevent overlapping symbol labels; show on hover */
+.ut-detection-ocr .ut-detection-label {
+  display: none;
+  color: #422006;
+  border-left: 2px solid #eab308;
+  background: rgba(254, 240, 138, 0.96);
+  z-index: 40;
+}
+
+.ut-detection-ocr:hover .ut-detection-label {
+  display: block;
+}
+
+/* Compact confidence badge positioned inside bottom corner to avoid overlapping adjacent rows */
+.ut-detection-confidence {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 1px 3px;
+  border-radius: 2px;
+  background: rgba(15, 23, 42, 0.75);
+  color: #94a3b8;
+  font-family: monospace;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ut-detection-symbol.is-selected .ut-detection-confidence {
+  background: rgba(127, 29, 29, 0.9);
+  color: #fecaca;
+}
+
+.ut-detection-ocr .ut-detection-confidence {
+  display: none;
+}
+
+.ut-detection-ocr:hover .ut-detection-confidence {
+  display: block;
+  background: rgba(113, 63, 18, 0.85);
+  color: #fef08a;
+}

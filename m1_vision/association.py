@@ -19,6 +19,18 @@ def _distance(point_a, point_b):
     bx, by = point_b
     return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
 
+ 
+def _distance_to_bbox(point, bbox):
+    """Return the shortest distance from a point to a bounding box."""
+    px, py = point
+    x1, y1, x2, y2 = bbox
+
+    dx = max(x1 - px, 0, px - x2)
+    dy = max(y1 - py, 0, py - y2)
+
+    return (dx ** 2 + dy ** 2) ** 0.5
+ 
+
 
 def _build_io_tags(io_list):
     """Create a set of valid reference tags from the IO list."""
@@ -27,6 +39,33 @@ def _build_io_tags(io_list):
         for item in io_list
         if item.get("tag")
     }
+
+
+def _build_io_type_lookup(io_list):
+    """Map each normalized IO tag to its declared type."""
+    return {
+        item["tag"].strip().upper(): (
+            item.get("type", "").strip().lower()
+        )
+        for item in io_list
+        if item.get("tag")
+    }
+
+
+def _is_compatible_symbol_type(symbol, tag, io_types):
+    """Prevent equipment tags from matching instrument detections."""
+    symbol_class = (
+        symbol.get("class_name", "")
+        .strip()
+        .lower()
+    )
+    io_type = io_types.get(tag.strip().upper(), "")
+
+    if io_type == "equipment" and symbol_class == "instrument":
+        return False
+
+    return True
+
 
 
 def _split_tag(tag):
@@ -64,6 +103,16 @@ def _reconstruct_tag_from_ocr(
     Each numeric OCR token can be used only once.
     Each reconstructed IO tag is returned only once.
     """
+        # Complete OCR tags take priority over reconstructed split tags.
+    complete_tags_by_page = set()
+
+    for item in ocr_data:
+        normalized = normalize_tag(item.get("text", ""))
+
+        if normalized and normalized in io_tags:
+            complete_tags_by_page.add(
+                (item["page"], normalized)
+            )
 
     candidates = []
     used_number_ids = set()
@@ -119,6 +168,10 @@ def _reconstruct_tag_from_ocr(
             candidate_tag = f"{prefix_text}-{number_text}"
 
             if candidate_tag not in io_tags:
+                continue
+
+            # Do not reconstruct a tag already recognized completely on this page.
+            if (prefix_page, candidate_tag) in complete_tags_by_page:
                 continue
 
             if candidate_tag in used_tags:
@@ -237,7 +290,7 @@ def associate_tags(
     symbols,
     ocr_data,
     io_list=None,
-    max_distance=250,
+    max_distance=150,
 ):
     """
     Associate IO-list tags with detected symbols.
@@ -253,6 +306,7 @@ def associate_tags(
     used_ocr = set()
 
     io_tags = _build_io_tags(io_list or [])
+    io_types = _build_io_type_lookup(io_list or [])
 
     # Reconstruct tags from split OCR tokens.
     reconstructed_tags = _reconstruct_tag_from_ocr(
@@ -305,9 +359,19 @@ def associate_tags(
             if io_match is None:
                 continue
 
-            distance = _distance(
-                symbol_center,
-                _center(ocr["bbox"])
+            if not _is_compatible_symbol_type(
+                symbol,
+                io_match,
+                io_types
+            ):
+                continue
+
+            
+            ocr_center = _center(ocr["bbox"])
+
+            distance = _distance_to_bbox(
+                ocr_center,
+                symbol["bbox"]
             )
 
             if distance > max_distance:
@@ -362,6 +426,13 @@ def associate_tags(
             if prefix_ocr is None or number_ocr is None:
                 continue
 
+            if not _is_compatible_symbol_type(
+                symbol,
+                tag,
+                io_types
+            ):
+                continue
+
             if prefix_ocr["id"] in used_ocr:
                 continue
 
@@ -390,9 +461,9 @@ def associate_tags(
                 ) / 2,
             )
 
-            distance = _distance(
-                symbol_center,
-                tag_center
+            distance = _distance_to_bbox(
+                tag_center,
+                symbol["bbox"]
             )
 
             if distance > max_distance:

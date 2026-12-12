@@ -1,0 +1,351 @@
+:root {
+  --ut-bg: #ffffff;
+  --ut-bg-secondary: #f8fafc;
+  --ut-surface: #ffffff;
+  --ut-surface-light: #f1f5f9;
+
+  --ut-border: #dbe3ec;
+
+  --ut-text: #1e293b;
+  --ut-text-bright: #0f172a;
+  --ut-text-muted: #64748b;
+  --ut-text-dim: #94a3b8;
+
+  --ut-primary: #2563eb;
+  --ut-primary-light: #60a5fa;
+  --ut-cyan: #0891b2;
+
+  --ut-success: #16a34a;
+  --ut-warning: #ca8a04;
+  --ut-danger: #dc2626;
+
+  --ut-radius-sm: 8px;
+  --ut-radius-md: 12px;
+  --ut-radius-lg: 18px;
+  --ut-radius-xl: 20px;
+
+  --ut-shadow-card:
+    0 12px 35px rgba(15, 23, 42, 0.08);
+
+  --ut-transition: 180ms ease;
+}
+
+.ut-app {
+  min-height: 100vh;
+  color: var(--ut-text);
+  background: #ffffff;
+  overflow-x: hidden;
+}
+
+.ut-app {
+  min-height: 100vh;
+  color: var(--ut-text);
+  background:
+    radial-gradient(circle at 15% 10%, rgba(37, 99, 235, 0.16), transparent 28%),
+    radial-gradient(circle at 85% 20%, rgba(14, 165, 233, 0.10), transparent 25%),
+    linear-gradient(
+      135deg,
+      var(--ut-bg) 0%,
+      var(--ut-bg-secondary) 48%,
+      var(--ut-bg) 100%
+    );
+  overflow-x: hidden;
+}
+
+.ut-container {
+  width: min(1400px, calc(100% - 40px));
+  margin: 0 auto;
+}
+
+.ut-card {
+  border: 1px solid var(--ut-border);
+  border-radius: var(--ut-radius-xl);
+  background: rgba(15, 28, 46, 0.68);
+  box-shadow: var(--ut-shadow-card);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.ut-fade-in {
+  animation: utFadeIn 400ms ease both;
+}
+
+.ut-slide-up {
+  animation: utSlideUp 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes utFadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes utSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 768px) {
+  .ut-container {
+    width: min(100% - 24px, 1400px);
+  }
+}
+/* =========================================================
+   UNTANGLE — GLOBAL READABILITY / TYPOGRAPHY
+   ========================================================= */
+
+/* Primary readable text */
+.ut-app {
+  --ut-text-muted: #64748b;
+  --ut-text-dim: #94a3b8;
+}
+
+/* General descriptive text */
+.ut-home-description,
+.ut-processing-description,
+.ut-pid-analysis-description,
+.ut-results-header p,
+.ut-viewer-description,
+.ut-results-loading p,
+.ut-results-error p {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ut-text-muted);
+}
+
+/* Eyebrows / technical labels */
+.ut-eyebrow,
+.ut-processing-eyebrow,
+.ut-pid-analysis-eyebrow,
+.ut-results-eyebrow,
+.ut-section-kicker {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Home badges */
+.ut-home-badge {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+/* Home process flow */
+.ut-home-flow-item strong {
+  font-size: 13px;
+}
+
+.ut-home-flow-item span {
+  font-size: 11px;
+  color: #a8b6c8;
+}
+
+/* Processing page */
+.ut-processing-job span,
+.ut-processing-time span {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ut-processing-job strong {
+  font-size: 12px;
+}
+
+.ut-processing-time strong {
+  font-size: 12px;
+}
+
+.ut-processing-live {
+  font-size: 10px;
+  padding: 7px 11px;
+}
+
+.ut-pipeline-label {
+  font-size: 11px;
+}
+
+.ut-pipeline-heading {
+  font-size: 15px;
+}
+
+.ut-pipeline-progress-text {
+  font-size: 14px;
+}
+
+.ut-stage-title {
+  font-size: 12px;
+  color: #b8c5d6;
+}
+
+.ut-stage-description {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #9fb0c4;
+}
+
+.ut-stage-processing,
+.ut-stage-complete {
+  font-size: 11px;
+}
+
+.ut-status-card span {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ut-status-card strong {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.ut-processing-message {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.ut-processing-error strong {
+  font-size: 13px;
+}
+
+.ut-processing-error span {
+  font-size: 12px;
+}
+
+/* P&ID analysis */
+.ut-pid-analysis-job span {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ut-pid-analysis-job strong {
+  font-size: 12px;
+}
+
+.ut-pid-analysis-footer-info {
+  font-size: 12px;
+  color: #a8b6c8;
+}
+
+.ut-results-button {
+  font-size: 14px;
+}
+
+/* Results page */
+.ut-panel-label {
+  font-size: 12px;
+  color: #b8c5d6;
+}
+
+.ut-panel-number {
+  font-size: 10px;
+}
+
+.ut-job-item span,
+.ut-kpi-card span,
+.ut-graph-card span {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ut-job-item strong {
+  font-size: 15px;
+}
+
+.ut-kpi-card small {
+  font-size: 12px;
+  color: #9fb0c4;
+}
+
+.ut-section-kicker {
+  font-size: 11px;
+}
+
+.ut-panel-header h2 {
+  font-size: 19px;
+}
+
+.ut-coverage-footer {
+  font-size: 12px;
+  color: #9fb0c4;
+}
+
+.ut-graph-card strong {
+  font-size: 27px;
+}
+
+.ut-footer-title {
+  font-size: 15px;
+}
+
+.ut-footer-description {
+  font-size: 12px;
+  color: #9fb0c4;
+}
+
+.ut-process-again {
+  font-size: 13px;
+}
+
+.ut-results-loading-title {
+  font-size: 22px;
+}
+
+/* Better readability inside cards and panels */
+.ut-card,
+.ut-results-panel,
+.ut-kpi-card,
+.ut-graph-card,
+.ut-status-card {
+  color: var(--ut-text);
+}
+
+/* Improve readability of secondary text globally */
+.ut-app p {
+  text-rendering: optimizeLegibility;
+}
+
+/* Do not allow important UI text to become microscopic */
+.ut-app button,
+.ut-app input,
+.ut-app select,
+.ut-app textarea {
+  font-size: 14px;
+}
+
+/* Mobile readability */
+@media (max-width: 768px) {
+  .ut-home-description,
+  .ut-processing-description,
+  .ut-pid-analysis-description,
+  .ut-results-header p,
+  .ut-viewer-description {
+    font-size: 14px;
+  }
+
+  .ut-stage-title {
+    font-size: 12px;
+  }
+
+  .ut-stage-description {
+    font-size: 12px;
+  }
+
+  .ut-status-card strong {
+    font-size: 13px;
+  }
+
+  .ut-footer-description {
+    font-size: 12px;
+  }
+}
+ 

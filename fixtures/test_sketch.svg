@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="580" viewBox="0 0 1300 580">
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth">
+    <path d="M0,0.5 L7,3.5 L0,6.5 Z" fill="#263746"/>
+  </marker>
+  <marker id="arrow-cyan" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth">
+    <path d="M0,0.5 L7,3.5 L0,6.5 Z" fill="#06b6d4"/>
+  </marker>
+  <style>
+    .pipe { fill: none; stroke: #263746; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+    .signal { fill: none; stroke: #2563eb; stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; stroke-linejoin: round; }
+    .unresolved-stub { fill: none; stroke: #f59e0b; stroke-width: 2; stroke-dasharray: 4 4; stroke-linecap: round; }
+    .equip-shape { fill: #ffffff; stroke: #263746; stroke-width: 2.5; stroke-linejoin: round; }
+    .instrument-shape { fill: #ffffff; stroke: #2563eb; stroke-width: 2; }
+    .tag-text { font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; text-anchor: middle; paint-order: stroke fill; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+    .class-text { font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 10px; font-weight: 600; fill: #475569; text-anchor: middle; text-transform: uppercase; letter-spacing: 0.5px; paint-order: stroke fill; stroke: #ffffff; stroke-width: 4px; stroke-linejoin: round; }
+    .pid-symbol-group { cursor: pointer; transition: transform 0.15s ease, filter 0.15s ease; }
+    .pid-symbol-group:hover .equip-shape { stroke: #06b6d4; stroke-width: 3.5; filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.7)); }
+    .pid-symbol-group:hover .instrument-shape { stroke: #06b6d4; stroke-width: 3; filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.7)); }
+    .pid-symbol-group.is-selected .equip-shape,
+    .pid-symbol-group.is-selected rect,
+    .pid-symbol-group.is-selected circle,
+    .pid-symbol-group.is-selected path {
+      stroke: #06b6d4 !important;
+      stroke-width: 3.5px !important;
+      filter: drop-shadow(0 0 10px rgba(6, 182, 212, 0.9)) !important;
+    }
+    .pid-symbol-group.is-selected .instrument-shape {
+      stroke: #06b6d4 !important;
+      stroke-width: 3.5px !important;
+      filter: drop-shadow(0 0 10px rgba(6, 182, 212, 0.9)) !important;
+    }
+  </style>
+</defs>
+
+<!-- Background canvas card -->
+<rect width="1300" height="580" fill="#f8fafc"/>
+<rect x="25" y="25" width="1250" height="530" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+
+<!-- Sketch Header -->
+<g class="sketch-header">
+  <text x="50" y="58" font-family="Inter, sans-serif" font-size="19" font-weight="700" fill="#0f172a">UNTANGLE — Simplified Process Sketch</text>
+  <text x="50" y="80" font-family="Inter, sans-serif" font-size="12" font-weight="500" fill="#64748b">TK-101 → P-101</text>
+</g>
+
+<!-- Legend -->
+<g class="sketch-legend" transform="translate(960, 45)">
+  <line x1="0" y1="10" x2="36" y2="10" class="pipe" marker-end="url(#arrow)"/>
+  <text x="44" y="14" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#263746">Process Piping</text>
+  <line x1="150" y1="10" x2="186" y2="10" class="signal"/>
+  <text x="194" y="14" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#2563eb">Signal Line</text>
+</g>
+
+<!-- Process & Instrument Connections -->
+<polyline id="E1" data-source="A" data-target="B" points="192,150 260,150 338,150" class="pipe" marker-end="url(#arrow)"/>
+
+<!-- Process Equipment -->
+<g id="node-A" data-tag="TK-101" data-node-id="A" data-node-type="tank" class="pid-symbol-group pid-equipment-group" cursor="pointer">
+  <path d="M 110 122 Q 110 106 150 106 Q 190 106 190 122 V 178 Q 190 194 150 194 Q 110 194 110 178 Z" class="equip-shape"/>
+  <line x1="110" y1="130" x2="190" y2="130" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="150" y="152" class="tag-text">TK-101</text>
+  <text x="150" y="168" class="class-text">TANK</text>
+</g>
+<g id="node-B" data-tag="P-101" data-node-id="B" data-node-type="pump" class="pid-symbol-group pid-equipment-group" cursor="pointer">
+  <circle cx="370" cy="150" r="32" class="equip-shape"/>
+  <path d="M 356 132 L 388 150 L 356 168 Z" fill="#f1f5f9" stroke="#263746" stroke-width="2"/>
+  <text x="370" y="200" class="tag-text">P-101</text>
+  <text x="370" y="214" class="class-text">PUMP</text>
+</g>
+
+<!-- Instrumentation -->
+</svg>

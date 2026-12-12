@@ -120,12 +120,10 @@ def simplify_graph(graph):
     # 5. COPY RELEVANT METADATA
     # ========================================================
 
+    orig_meta = graph.get("metadata", {})
     simple_graph["metadata"] = {
         "source": "graph_full.json",
-        "graph_type": graph.get(
-            "metadata",
-            {}
-        ).get(
+        "graph_type": orig_meta.get(
             "graph_type",
             "directed"
         ),
@@ -140,6 +138,10 @@ def simplify_graph(graph):
         ),
         "original_edge_count": len(
             graph.get("edges", [])
+        ),
+        "unresolved_process_lines": orig_meta.get(
+            "unresolved_process_lines",
+            []
         ),
     }
 

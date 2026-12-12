@@ -1,5 +1,13 @@
 services:
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: untangle-api
     ports:
       - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - YOLO_CONFIG_DIR=/tmp/ultralytics
+    volumes:
+      - ./data:/app/data

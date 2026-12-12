@@ -7,9 +7,11 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
 from api.services.job_service import job_service
+from api.services.validation_service import validate_job_id
 
 
-CORRECTIONS_DIR = Path("data/intermediate")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CORRECTIONS_DIR = PROJECT_ROOT / "data" / "intermediate"
 
 router = APIRouter(
     prefix="/jobs",
@@ -60,6 +62,14 @@ def save_corrections(
 
 @router.get("/{job_id}/corrections")
 def get_corrections(job_id: str) -> dict:
+    try:
+        validate_job_id(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     job = job_service.get_job(job_id)
 
     if job is None:
@@ -82,6 +92,14 @@ def add_correction(
     job_id: str,
     correction: Correction,
 ) -> dict:
+    try:
+        validate_job_id(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     job = job_service.get_job(job_id)
 
     if job is None:

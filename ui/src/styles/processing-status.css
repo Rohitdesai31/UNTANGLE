@@ -1,0 +1,117 @@
+.ut-processing-status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ut-processing-status-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 11px 14px;
+  border: 1px solid var(--ut-border);
+  border-radius: 10px;
+  background: rgba(7, 17, 31, 0.45);
+  transition:
+    border-color var(--ut-transition),
+    background var(--ut-transition),
+    transform var(--ut-transition);
+}
+
+.ut-processing-status-step:hover {
+  transform: translateX(3px);
+  border-color: rgba(96, 165, 250, 0.25);
+}
+
+.ut-processing-status-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.ut-processing-status-step.complete
+  .ut-processing-status-icon {
+  color: #052e16;
+  background: var(--ut-success);
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.25);
+}
+
+.ut-processing-status-step.active
+  .ut-processing-status-icon {
+  color: #082f49;
+  background: var(--ut-cyan);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
+  animation: utProcessingStatusPulse 1.4s infinite;
+}
+
+.ut-processing-status-step.pending
+  .ut-processing-status-icon {
+  color: var(--ut-text-dim);
+  border: 1px solid var(--ut-border);
+  background: rgba(100, 116, 139, 0.08);
+}
+
+.ut-processing-status-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.ut-processing-status-info strong {
+  display: block;
+  color: var(--ut-text-bright);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ut-processing-status-info span {
+  display: block;
+  margin-top: 2px;
+  color: var(--ut-text-dim);
+  font-size: 9px;
+}
+
+.ut-processing-status-state {
+  color: var(--ut-text-dim);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.ut-processing-status-step.complete
+  .ut-processing-status-state {
+  color: var(--ut-success);
+}
+
+.ut-processing-status-step.active
+  .ut-processing-status-state {
+  color: var(--ut-cyan);
+}
+
+@keyframes utProcessingStatusPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+
+@media (max-width: 600px) {
+  .ut-processing-status-step {
+    padding: 10px;
+  }
+
+  .ut-processing-status-state {
+    display: none;
+  }
+}

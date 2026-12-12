@@ -29,6 +29,7 @@ MAJOR_EQUIPMENT_CLASSES = {
 
 
 IO_CLASSES = {
+    "instrument",
     "flow_transmitter",
     "flow_indicator_controller",
     "flow_indicator",
@@ -66,7 +67,7 @@ def mark_preserved_nodes(graph):
     duty_standby_nodes = set()
 
     for pattern in pump_patterns:
-        pattern_type = pattern.get("pattern")
+        pattern_type = pattern.get("pattern") or pattern.get("type")
 
         if pattern_type in {
             "duty_standby",
@@ -79,7 +80,11 @@ def mark_preserved_nodes(graph):
     for node in nodes:
         node_id = node.get("id")
         tag = node.get("tag")
-        class_name = node.get("class_name", "").lower()
+        class_name = str(
+            node.get("class_name")
+            or node.get("type")
+            or ""
+        ).lower().strip()
 
         preserve_reasons = []
 

@@ -1,10 +1,18 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   getAnalysis,
   getAnalysisPage,
   getAnalysisPageImageUrl,
 } from "../services/api";
+
+import DetectionOverlay from "./DetectionOverlay";
+import "../styles/pid-viewer.css";
 
 
 function getItemPage(item) {
@@ -30,10 +38,7 @@ function belongsToPage(item, pageNumber) {
     return true;
   }
 
-  return (
-    itemPage === pageNumber ||
-    itemPage === pageNumber - 1
-  );
+  return itemPage === pageNumber;
 }
 
 
@@ -46,7 +51,11 @@ function getBbox(item) {
 
   const values = bbox.slice(0, 4).map(Number);
 
-  if (values.some((value) => Number.isNaN(value))) {
+  if (
+    values.some(
+      (value) => Number.isNaN(value)
+    )
+  ) {
     return null;
   }
 
@@ -80,9 +89,11 @@ function getLinePoints(item) {
 export default function PidViewer({
   jobId,
   selectedOriginalId,
+  onSelectionChange,
 }) {
   const [analysis, setAnalysis] = useState(null);
   const [pageInfo, setPageInfo] = useState(null);
+  const [imageDims, setImageDims] = useState(null);
   const [pageNumber, setPageNumber] = useState(1);
 
   const [zoom, setZoom] = useState(1);
@@ -91,10 +102,21 @@ export default function PidViewer({
   const [error, setError] = useState("");
 
   const [showSymbols, setShowSymbols] = useState(true);
-  const [highlightedOriginalId, setHighlightedOriginalId] =
-  useState(null);
   const [showOCR, setShowOCR] = useState(true);
-  const [showLines, setShowLines] = useState(true);
+  const [showProcessLines, setShowProcessLines] = useState(true);
+  const [showInstrumentLines, setShowInstrumentLines] = useState(true);
+  const [showUnknownLines, setShowUnknownLines] = useState(false);
+
+  const [selectedItem, setSelectedItem] = useState(null);
+
+  const viewportRef = useRef(null);
+  const draggingRef = useRef(false);
+  const dragStartRef = useRef({
+    x: 0,
+    y: 0,
+    scrollLeft: 0,
+    scrollTop: 0,
+  });
 
 
   useEffect(() => {
@@ -176,6 +198,28 @@ export default function PidViewer({
   }, [jobId, pageNumber]);
 
 
+  useEffect(() => {
+    if (!selectedOriginalId) {
+      setSelectedItem(null);
+      return;
+    }
+
+    const item =
+      analysis?.symbols?.find(
+        (symbol) =>
+          symbol.id === selectedOriginalId
+      );
+
+    if (item) {
+      setSelectedItem(item);
+      const itemPage = getItemPage(item);
+      if (itemPage && itemPage !== pageNumber) {
+        setPageNumber(itemPage);
+      }
+    }
+  }, [analysis, selectedOriginalId]);
+
+
   const imageUrl = useMemo(() => {
     return getAnalysisPageImageUrl(
       jobId,
@@ -216,24 +260,142 @@ export default function PidViewer({
     );
   }, [analysis, pageNumber]);
 
+  const processLines = useMemo(
+    () => lines.filter((l) => l.line_type === "process"),
+    [lines]
+  );
+
+  const instrumentLines = useMemo(
+    () => lines.filter((l) => l.line_type === "instrument"),
+    [lines]
+  );
+
+  const unknownLines = useMemo(
+    () =>
+      lines.filter(
+        (l) => l.line_type !== "process" && l.line_type !== "instrument"
+      ),
+    [lines]
+  );
+
+  const associations = useMemo(
+    () => (Array.isArray(analysis?.associations) ? analysis.associations : []),
+    [analysis]
+  );
+
+  const selectedConnectedLineIds = useMemo(() => {
+    if (!selectedItem?.id) return new Set();
+    const ids = new Set();
+    associations.forEach((a) => {
+      if (
+        (a.relation === "connects_from" || a.relation === "connects_to") &&
+        a.target_id === selectedItem.id
+      ) {
+        ids.add(a.source_id);
+      }
+    });
+    return ids;
+  }, [selectedItem, associations]);
+
+  const selectedConnectionSummary = useMemo(() => {
+    if (!selectedItem?.id) return [];
+    const linesById = new Map(lines.map((l) => [l.id, l]));
+    return associations
+      .filter(
+        (a) =>
+          (a.relation === "connects_from" || a.relation === "connects_to") &&
+          a.target_id === selectedItem.id
+      )
+      .map((a) => ({
+        lineId: a.source_id,
+        relation: a.relation,
+        lineType: linesById.get(a.source_id)?.line_type || "unknown",
+      }));
+  }, [selectedItem, associations, lines]);
+
+  const canvasWidth = pageInfo?.width || imageDims?.width || 1600;
+  const canvasHeight = pageInfo?.height || imageDims?.height || 1200;
+
+  const allLines = Array.isArray(analysis?.lines) ? analysis.lines : [];
+  const symbolCount = Array.isArray(analysis?.symbols) ? analysis.symbols.length : 0;
+  const ocrCount = Array.isArray(analysis?.ocr) ? analysis.ocr.length : 0;
+  const processLineCount =
+    analysis?.line_counts?.process ??
+    allLines.filter((l) => l.line_type === "process").length;
+  const instrumentLineCount =
+    analysis?.line_counts?.instrument ??
+    allLines.filter((l) => l.line_type === "instrument").length;
+  const unknownLineCount =
+    analysis?.line_counts?.unknown ??
+    allLines.filter((l) => l.line_type !== "process" && l.line_type !== "instrument").length;
+
+
+  function updateZoom(value) {
+    setZoom(
+      Math.min(
+        Math.max(value, 0.35),
+        3
+      )
+    );
+  }
+
 
   function zoomIn() {
-    setZoom((value) =>
-      Math.min(value + 0.25, 3)
-    );
+    updateZoom(zoom + 0.2);
   }
 
 
   function zoomOut() {
-    setZoom((value) =>
-      Math.max(value - 0.25, 0.5)
-    );
+    updateZoom(zoom - 0.2);
   }
 
 
   function resetZoom() {
-    setZoom(1);
+    updateZoom(1);
+
+    requestAnimationFrame(() => {
+      if (viewportRef.current) {
+        viewportRef.current.scrollTo({
+          left: 0,
+          top: 0,
+          behavior: "smooth",
+        });
+      }
+    });
   }
+
+
+  function fitToScreen() {
+    if (!viewportRef.current) {
+      return;
+    }
+
+    const viewportWidth = viewportRef.current.clientWidth - 60;
+    const viewportHeight = viewportRef.current.clientHeight - 60;
+
+    const widthScale = viewportWidth / canvasWidth;
+    const heightScale = viewportHeight / canvasHeight;
+
+    const fitScale = Math.min(widthScale, heightScale, 1);
+
+    updateZoom(Math.max(0.35, Math.min(fitScale, 1)));
+
+    requestAnimationFrame(() => {
+      viewportRef.current?.scrollTo({
+        left: 0,
+        top: 0,
+        behavior: "smooth",
+      });
+    });
+  }
+
+
+  // Auto-fit once page dimensions load so large 2x P&IDs fit comfortably inside the viewer
+  useEffect(() => {
+    if (pageInfo && viewportRef.current) {
+      fitToScreen();
+    }
+  }, [pageInfo?.page_number, pageInfo?.width, pageInfo?.height]);
 
 
   function previousPage() {
@@ -241,7 +403,11 @@ export default function PidViewer({
       Math.max(value - 1, 1)
     );
 
-    setZoom(1);
+    setSelectedItem(null);
+
+    if (onSelectionChange) {
+      onSelectionChange(null);
+    }
   }
 
 
@@ -257,25 +423,112 @@ export default function PidViewer({
       )
     );
 
-    setZoom(1);
+    setSelectedItem(null);
+
+    if (onSelectionChange) {
+      onSelectionChange(null);
+    }
   }
 
-  useEffect(() => {
-  setHighlightedOriginalId(selectedOriginalId || null);
-}, [selectedOriginalId]);
+
+  function handleSymbolSelect(symbol) {
+    setSelectedItem(symbol);
+
+    if (onSelectionChange) {
+      onSelectionChange(symbol.id);
+    }
+  }
+
+
+  function handleCanvasWheel(event) {
+    if (!event.ctrlKey) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const amount =
+      event.deltaY < 0
+        ? 0.1
+        : -0.1;
+
+    updateZoom(zoom + amount);
+  }
+
+
+  function handleMouseDown(event) {
+    if (
+      event.button !== 0 ||
+      !viewportRef.current
+    ) {
+      return;
+    }
+
+    draggingRef.current = true;
+
+    dragStartRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      scrollLeft:
+        viewportRef.current.scrollLeft,
+      scrollTop:
+        viewportRef.current.scrollTop,
+    };
+
+    viewportRef.current.classList.add(
+      "is-dragging"
+    );
+  }
+
+
+  function handleMouseMove(event) {
+    if (
+      !draggingRef.current ||
+      !viewportRef.current
+    ) {
+      return;
+    }
+
+    const deltaX =
+      event.clientX -
+      dragStartRef.current.x;
+
+    const deltaY =
+      event.clientY -
+      dragStartRef.current.y;
+
+    viewportRef.current.scrollLeft =
+      dragStartRef.current.scrollLeft -
+      deltaX;
+
+    viewportRef.current.scrollTop =
+      dragStartRef.current.scrollTop -
+      deltaY;
+  }
+
+
+  function stopDragging() {
+    draggingRef.current = false;
+
+    viewportRef.current?.classList.remove(
+      "is-dragging"
+    );
+  }
+
 
   if (loading) {
     return (
-      <div className="card shadow-sm">
-        <div className="card-body text-center py-5">
-          <div
-            className="spinner-border text-primary mb-3"
-            role="status"
-          />
+      <div className="ut-pid-viewer-state">
+        <div className="ut-analysis-loader" />
 
-          <div className="fw-semibold">
-            Loading P&ID analysis...
-          </div>
+        <div>
+          <strong>
+            Loading P&amp;ID analysis
+          </strong>
+
+          <span>
+            Preparing detected engineering objects...
+          </span>
         </div>
       </div>
     );
@@ -284,477 +537,600 @@ export default function PidViewer({
 
   if (error) {
     return (
-      <div className="card shadow-sm">
-        <div className="card-body">
-          <div className="alert alert-danger mb-0">
-            {error}
-          </div>
+      <div className="ut-pid-viewer-error">
+        <div className="ut-error-icon">
+          !
+        </div>
+
+        <div>
+          <strong>
+            Unable to load analysis
+          </strong>
+
+          <span>{error}</span>
         </div>
       </div>
     );
   }
 
-
-  const symbolCount =
-    Array.isArray(analysis?.symbols)
-      ? analysis.symbols.length
-      : 0;
-
-  const ocrCount =
-    Array.isArray(analysis?.ocr)
-      ? analysis.ocr.length
-      : 0;
-
-  const lineCount =
-    Array.isArray(analysis?.lines)
-      ? analysis.lines.length
-      : 0;
+  const visibleLines = [
+    ...(showProcessLines ? processLines : []),
+    ...(showInstrumentLines ? instrumentLines : []),
+    ...(showUnknownLines ? unknownLines : []),
+  ];
 
 
   return (
-    <div className="card shadow-sm">
+    <div className="ut-pid-viewer">
 
-      <div className="card-header">
+      <div className="ut-pid-toolbar">
 
-        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
-
-          <div>
-            <div className="fw-semibold">
-              Customer P&ID
-            </div>
-
-            <div className="small text-muted">
-              Interactive document analysis
-            </div>
+        <div className="ut-pid-toolbar-title">
+          <div className="ut-pid-document-icon">
+            P&amp;ID
           </div>
 
-          {pageInfo && (
-            <span className="badge text-bg-light border">
-              Page {pageNumber} of{" "}
-              {pageInfo.page_count}
+          <div>
+            <strong>
+              Customer Process Drawing
+            </strong>
+
+            <span>
+              Visual analysis and detection overlay
             </span>
-          )}
+          </div>
+        </div>
+
+        <div className="ut-pid-toolbar-controls">
+
+          <button
+            type="button"
+            className="ut-tool-button"
+            onClick={fitToScreen}
+            title="Fit drawing to viewer"
+          >
+            <span>Fit View</span>
+          </button>
+
+          <button
+            type="button"
+            className="ut-tool-button"
+            onClick={zoomOut}
+            disabled={zoom <= 0.35}
+            title="Zoom Out"
+          >
+            − Out
+          </button>
+
+          <div className="ut-zoom-value" title="Current zoom level">
+            {Math.round(zoom * 100)}%
+          </div>
+
+          <button
+            type="button"
+            className="ut-tool-button"
+            onClick={zoomIn}
+            disabled={zoom >= 3}
+            title="Zoom In"
+          >
+            + In
+          </button>
+
+          <button
+            type="button"
+            className="ut-tool-button"
+            onClick={resetZoom}
+            title="Reset zoom to 100%"
+          >
+            Reset Zoom
+          </button>
 
         </div>
 
       </div>
 
 
-      <div className="card-body">
+      <div className="ut-pid-content">
 
-        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <aside className="ut-pid-sidebar">
 
-          <div className="btn-group">
+          <div className="ut-sidebar-section">
+            <div className="ut-sidebar-label">
+              DOCUMENT
+            </div>
 
-            <button
-              type="button"
-              className="btn btn-outline-secondary"
-              onClick={previousPage}
-              disabled={
-                pageNumber <= 1 ||
-                pageLoading
-              }
-            >
-              ← Previous
-            </button>
+            <div className="ut-page-control">
 
-            <button
-              type="button"
-              className="btn btn-outline-secondary"
-              onClick={nextPage}
-              disabled={
-                !pageInfo ||
-                pageNumber >= pageInfo.page_count ||
-                pageLoading
-              }
-            >
-              Next →
-            </button>
+              <button
+                type="button"
+                onClick={previousPage}
+                disabled={
+                  pageNumber <= 1 ||
+                  pageLoading
+                }
+              >
+                ←
+              </button>
 
+              <div>
+                <strong>
+                  {pageNumber}
+                </strong>
+
+                <span>
+                  / {pageInfo?.page_count || 1}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={nextPage}
+                disabled={
+                  !pageInfo ||
+                  pageNumber >=
+                    pageInfo.page_count ||
+                  pageLoading
+                }
+              >
+                →
+              </button>
+
+            </div>
           </div>
 
 
-          <div className="btn-group">
+          <div className="ut-sidebar-section">
+            <div className="ut-sidebar-label">
+              DETECTION LAYERS
+            </div>
 
             <button
               type="button"
-              className="btn btn-outline-secondary"
-              onClick={zoomOut}
-              disabled={zoom <= 0.5}
+              className={`ut-layer-toggle ${
+                showSymbols
+                  ? "is-enabled"
+                  : ""
+              }`}
+              onClick={() =>
+                setShowSymbols(
+                  (value) => !value
+                )
+              }
             >
-              −
+              <span className="ut-layer-marker symbol" />
+
+              <span>
+                <strong>
+                  Equipment / Symbols
+                </strong>
+
+                <small>
+                  {symbols.length} on page
+                </small>
+              </span>
+
+              <i>
+                {showSymbols ? "ON" : "OFF"}
+              </i>
             </button>
+
 
             <button
               type="button"
-              className="btn btn-outline-secondary"
-              onClick={resetZoom}
+              className={`ut-layer-toggle ${
+                showOCR
+                  ? "is-enabled"
+                  : ""
+              }`}
+              onClick={() =>
+                setShowOCR(
+                  (value) => !value
+                )
+              }
             >
-              {Math.round(zoom * 100)}%
+              <span className="ut-layer-marker ocr" />
+
+              <span>
+                <strong>
+                  OCR / Tags
+                </strong>
+
+                <small>
+                  {ocrResults.length} on page
+                </small>
+              </span>
+
+              <i>
+                {showOCR ? "ON" : "OFF"}
+              </i>
             </button>
+
 
             <button
               type="button"
-              className="btn btn-outline-secondary"
-              onClick={zoomIn}
-              disabled={zoom >= 3}
+              className={`ut-layer-toggle ${
+                showProcessLines
+                  ? "is-enabled"
+                  : ""
+              }`}
+              onClick={() =>
+                setShowProcessLines(
+                  (value) => !value
+                )
+              }
             >
-              +
+              <span className="ut-layer-marker line" />
+
+              <span>
+                <strong>
+                  Process Lines
+                </strong>
+
+                <small>
+                  {processLines.length} on page
+                </small>
+              </span>
+
+              <i>
+                {showProcessLines ? "ON" : "OFF"}
+              </i>
             </button>
 
+
+            <button
+              type="button"
+              className={`ut-layer-toggle ${
+                showInstrumentLines
+                  ? "is-enabled"
+                  : ""
+              }`}
+              onClick={() =>
+                setShowInstrumentLines(
+                  (value) => !value
+                )
+              }
+            >
+              <span className="ut-layer-marker inst-line" />
+
+              <span>
+                <strong>
+                  Instrument Lines
+                </strong>
+
+                <small>
+                  {instrumentLines.length} on page
+                </small>
+              </span>
+
+              <i>
+                {showInstrumentLines ? "ON" : "OFF"}
+              </i>
+            </button>
+
+
+            <button
+              type="button"
+              className={`ut-layer-toggle ${
+                showUnknownLines
+                  ? "is-enabled"
+                  : ""
+              }`}
+              onClick={() =>
+                setShowUnknownLines(
+                  (value) => !value
+                )
+              }
+            >
+              <span className="ut-layer-marker unknown-line" />
+
+              <span>
+                <strong>
+                  Unclassified Lines
+                </strong>
+
+                <small>
+                  {unknownLines.length} on page
+                </small>
+              </span>
+
+              <i>
+                {showUnknownLines ? "ON" : "OFF"}
+              </i>
+            </button>
           </div>
 
-        </div>
+
+          <div className="ut-sidebar-section">
+            <div className="ut-sidebar-label">
+              DETECTION SUMMARY
+            </div>
+
+            <div className="ut-detection-stat">
+              <span>Symbols</span>
+              <strong>{symbolCount}</strong>
+            </div>
+
+            <div className="ut-detection-stat">
+              <span>OCR Results</span>
+              <strong>{ocrCount}</strong>
+            </div>
+
+            <div className="ut-detection-stat">
+              <span>Process Lines</span>
+              <strong>{processLineCount}</strong>
+            </div>
+
+            <div className="ut-detection-stat">
+              <span>Instrument Lines</span>
+              <strong>{instrumentLineCount}</strong>
+            </div>
+
+            <div className="ut-detection-stat">
+              <span>Unclassified Lines</span>
+              <strong>{unknownLineCount}</strong>
+            </div>
+          </div>
 
 
-        <div className="d-flex flex-wrap gap-2 mb-3">
+          <div className="ut-sidebar-hint">
+            <span>TIP</span>
 
-          <button
-            type="button"
-            className={
-              showSymbols
-                ? "btn btn-primary btn-sm"
-                : "btn btn-outline-primary btn-sm"
-            }
-            onClick={() =>
-              setShowSymbols((value) => !value)
-            }
-          >
-            Symbols
-          </button>
+            <p>
+              Drag the drawing to pan.
+              Hold Ctrl and use the mouse
+              wheel to zoom. Click any symbol to inspect connected lines.
+            </p>
+          </div>
 
-          <button
-            type="button"
-            className={
-              showOCR
-                ? "btn btn-warning btn-sm"
-                : "btn btn-outline-warning btn-sm"
-            }
-            onClick={() =>
-              setShowOCR((value) => !value)
-            }
-          >
-            OCR / Tags
-          </button>
-
-          <button
-            type="button"
-            className={
-              showLines
-                ? "btn btn-success btn-sm"
-                : "btn btn-outline-success btn-sm"
-            }
-            onClick={() =>
-              setShowLines((value) => !value)
-            }
-          >
-            Process Lines
-          </button>
-
-        </div>
+        </aside>
 
 
-        <div
-          style={{
-            height: "650px",
-            overflow: "auto",
-            backgroundColor: "#f1f3f5",
-            border: "1px solid #dee2e6",
-            borderRadius: "0.375rem",
-          }}
-        >
+        <section className="ut-pid-canvas-section">
 
           <div
-            style={{
-              minWidth: "fit-content",
-              minHeight: "100%",
-              padding: "20px",
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "flex-start",
-            }}
+            ref={viewportRef}
+            className="ut-pid-canvas"
+            onWheel={handleCanvasWheel}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={stopDragging}
+            onMouseLeave={stopDragging}
           >
 
+            <div className="ut-pid-canvas-badge">
+              <span />
+              PAGE {pageNumber}
+            </div>
+
+            {pageLoading && (
+              <div className="ut-page-loading">
+                <div className="ut-mini-spinner" />
+                Loading page...
+              </div>
+            )}
+
             <div
+              className="ut-pid-document"
               style={{
-                position: "relative",
-                width: pageInfo?.width || 800,
-                height: pageInfo?.height || 600,
+                width: canvasWidth,
+                height: canvasHeight,
                 transform: `scale(${zoom})`,
-                transformOrigin: "top center",
-                transition: "transform 0.15s ease",
-                backgroundColor: "white",
               }}
             >
 
               <img
                 src={imageUrl}
                 alt={`P&ID page ${pageNumber}`}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: "100%",
-                  display: "block",
-                  userSelect: "none",
+                draggable="false"
+                decoding="async"
+                onLoad={(e) => {
+                  const nw = e.currentTarget.naturalWidth;
+                  const nh = e.currentTarget.naturalHeight;
+                  if (nw && nh) {
+                    setImageDims({ width: nw, height: nh });
+                  }
                 }}
               />
 
-
-              {showLines &&
-                lines.map((line, index) => {
-                  const points =
-                    getLinePoints(line);
-
+              <svg
+                className="ut-pid-lines-layer"
+                viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
+                preserveAspectRatio="none"
+              >
+                {visibleLines.map((line, index) => {
+                  const points = getLinePoints(line);
                   if (points.length < 2) {
                     return null;
                   }
 
-                  const pointString =
-                    points
-                      .map(
-                        ([x, y]) =>
-                          `${x},${y}`
-                      )
-                      .join(" ");
+                  const pointString = points
+                    .map(([x, y]) => `${x},${y}`)
+                    .join(" ");
+
+                  const lineType = line.line_type || "unknown";
+                  const isHighlighted = selectedConnectedLineIds.has(line.id);
+
+                  let lineClass = "ut-unknown-line";
+                  if (lineType === "process") {
+                    lineClass = "ut-process-line-path";
+                  } else if (lineType === "instrument") {
+                    lineClass = "ut-instrument-line-path";
+                  }
+
+                  const firstPt = points[0];
+                  const lastPt = points[points.length - 1];
 
                   return (
-                    <svg
-                      key={
-                        line.id ||
-                        `line-${index}`
-                      }
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        height: "100%",
-                        pointerEvents: "none",
-                        overflow: "visible",
-                      }}
-                      viewBox={`0 0 ${
-                        pageInfo?.width || 800
-                      } ${
-                        pageInfo?.height || 600
-                      }`}
-                      preserveAspectRatio="none"
+                    <g
+                      key={line.id || `line-${index}`}
+                      className={`${lineClass} ${isHighlighted ? "is-highlighted" : ""}`}
                     >
                       <polyline
                         points={pointString}
                         fill="none"
-                        stroke="#198754"
-                        strokeWidth="2"
+                        strokeWidth={isHighlighted ? "5" : lineType === "process" ? "3.5" : "2.5"}
                         vectorEffect="non-scaling-stroke"
                       />
-                    </svg>
+                      {(lineType === "process" || lineType === "instrument" || isHighlighted) && (
+                        <>
+                          <circle cx={firstPt[0]} cy={firstPt[1]} r={isHighlighted ? 5 : 4} />
+                          <circle cx={lastPt[0]} cy={lastPt[1]} r={isHighlighted ? 5 : 4} />
+                        </>
+                      )}
+                    </g>
                   );
                 })}
+              </svg>
 
 
               {showSymbols &&
                 symbols.map((symbol, index) => {
-                  const bbox =
-                    getBbox(symbol);
-
+                  const bbox = getBbox(symbol);
                   if (!bbox) {
                     return null;
                   }
 
-                  const [
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                  ] = bbox;
-
-                  const width =
-                    x2 - x1;
-
-                  const height =
-                    y2 - y1;
-
-                    const isHighlighted =
-                   highlightedOriginalId &&
-                  symbol.id === highlightedOriginalId;
+                  const [x1, y1, x2, y2] = bbox;
+                  const isSelected = selectedItem?.id === symbol.id;
 
                   return (
-                    <div
-                      key={
-                        symbol.id ||
-                        `symbol-${index}`
-                      }
-                      title={
-                        symbol.tag ||
-                        symbol.class_name ||
-                        "Detected symbol"
-                      }
-                      style={{
-                        position: "absolute",
-                        left: x1,
-                        top: y1,
-                        width,
-                        height,
-                      border: isHighlighted
-  ? "4px solid #dc3545"
-  : "2px solid #0d6efd",
-backgroundColor: isHighlighted
-  ? "rgba(220, 53, 69, 0.18)"
-  : "rgba(13, 110, 253, 0.08)",
-boxShadow: isHighlighted
-  ? "0 0 12px rgba(220, 53, 69, 0.9)"
-  : "none",
-pointerEvents: "none",
-boxSizing: "border-box",
-zIndex: isHighlighted ? 20 : 10,
-                      }}
-                    >
-                      <span
-                        style={{
-                          position: "absolute",
-                          top: "-22px",
-                          left: 0,
-                         backgroundColor: isHighlighted
-  ? "#dc3545"
-  : "#0d6efd",
-                          color: "white",
-                          padding:
-                            "2px 5px",
-                          borderRadius:
-                            "3px",
-                          fontSize:
-                            "11px",
-                          whiteSpace:
-                            "nowrap",
-                        }}
-                      >
-                       {isHighlighted ? "Selected: " : ""}
-{symbol.tag ||
-  symbol.class_name ||
-  "Symbol"}
-                      </span>
-                    </div>
+                    <DetectionOverlay
+                      key={symbol.id || `symbol-${index}`}
+                      type="symbol"
+                      item={symbol}
+                      x={x1}
+                      y={y1}
+                      width={x2 - x1}
+                      height={y2 - y1}
+                      selected={isSelected}
+                      onClick={() => handleSymbolSelect(symbol)}
+                    />
                   );
                 })}
 
 
-                {showOCR &&
-  ocrResults.map((item, index) => {
-    const bbox = getBbox(item);
+              {showOCR &&
+                ocrResults.map((item, index) => {
+                  const bbox = getBbox(item);
+                  if (!bbox) {
+                    return null;
+                  }
 
-    if (!bbox) {
-      return null;
-    }
+                  const [x1, y1, x2, y2] = bbox;
 
-    const [
-      x1,
-      y1,
-      x2,
-      y2,
-    ] = bbox;
-
-    return (
-      <div
-        key={
-          item.id ||
-          `ocr-${index}`
-        }
-        title={
-          item.text ||
-          "OCR text"
-        }
-        style={{
-          position: "absolute",
-          left: x1,
-          top: y1,
-          width: x2 - x1,
-          height: y2 - y1,
-          border: "1px solid #ffc107",
-          backgroundColor:
-            "rgba(255, 193, 7, 0.08)",
-          pointerEvents: "none",
-          boxSizing: "border-box",
-          zIndex: 11,
-        }}
-      >
-        <span
-          style={{
-            position: "absolute",
-            top: "-20px",
-            left: 0,
-            backgroundColor: "#ffc107",
-            color: "#212529",
-            padding: "2px 5px",
-            borderRadius: "3px",
-            fontSize: "11px",
-            whiteSpace: "nowrap",
-            maxWidth: "250px",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {item.text || "OCR"}
-        </span>
-      </div>
-    );
-  })}
+                  return (
+                    <DetectionOverlay
+                      key={item.id || `ocr-${index}`}
+                      type="ocr"
+                      item={item}
+                      x={x1}
+                      y={y1}
+                      width={x2 - x1}
+                      height={y2 - y1}
+                    />
+                  );
+                })}
 
             </div>
 
           </div>
 
-        </div>
+          {selectedItem && (
+            <div className="ut-selection-panel">
 
+              <div className="ut-selection-heading">
+                <div>
+                  <span>
+                    SELECTED DETECTION
+                  </span>
 
-        {pageLoading && (
-          <div className="small text-muted mt-2">
-            Loading page...
-          </div>
-        )}
+                  <strong>
+                    {selectedItem.tag ||
+                      selectedItem.class_name ||
+                      selectedItem.id}
+                  </strong>
+                </div>
 
+                <button
+                  type="button"
+                  title="Clear selection"
+                  onClick={() => {
+                    setSelectedItem(null);
 
-        <div className="row g-3 mt-3">
-
-          <div className="col-md-4">
-            <div className="border rounded p-3">
-              <div className="small text-muted">
-                Detected Symbols
+                    if (onSelectionChange) {
+                      onSelectionChange(null);
+                    }
+                  }}
+                >
+                  Clear ×
+                </button>
               </div>
 
-              <div className="fs-4 fw-bold">
-                {symbolCount}
+              <div className="ut-selection-details">
+
+                <div>
+                  <span>TYPE</span>
+                  <strong>
+                    {selectedItem.class_name ||
+                      "Unknown"}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>ID</span>
+                  <strong>
+                    {selectedItem.id ||
+                      "—"}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>PAGE</span>
+                  <strong>
+                    {getItemPage(
+                      selectedItem
+                    ) ?? pageNumber}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>CONFIDENCE</span>
+                  <strong>
+                    {selectedItem.confidence !==
+                    undefined &&
+                    selectedItem.confidence !==
+                    null
+                      ? `${(
+                          Number(
+                            selectedItem.confidence
+                          ) * 100
+                        ).toFixed(1)}%`
+                      : "N/A"}
+                  </strong>
+                </div>
+
               </div>
+
+              {selectedConnectionSummary.length > 0 && (
+                <div className="ut-selection-connections">
+                  <span>LINKED LINES ({selectedConnectionSummary.length})</span>
+                  <div className="ut-selection-conn-list">
+                    {selectedConnectionSummary.map((conn, idx) => (
+                      <span
+                        key={`${conn.lineId}-${idx}`}
+                        className={`ut-selection-conn-chip is-${conn.lineType}`}
+                      >
+                        {conn.lineId} ({conn.lineType} · {conn.relation})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
             </div>
-          </div>
+          )}
 
-
-          <div className="col-md-4">
-            <div className="border rounded p-3">
-              <div className="small text-muted">
-                OCR Results
-              </div>
-
-              <div className="fs-4 fw-bold">
-                {ocrCount}
-              </div>
-            </div>
-          </div>
-
-
-          <div className="col-md-4">
-            <div className="border rounded p-3">
-              <div className="small text-muted">
-                Process Lines
-              </div>
-
-              <div className="fs-4 fw-bold">
-                {lineCount}
-              </div>
-            </div>
-          </div>
-
-        </div>
+        </section>
 
       </div>
 

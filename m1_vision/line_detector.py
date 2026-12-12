@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 from pathlib import Path
 
@@ -36,8 +38,8 @@ def detect_lines(image_path: str, page: int = 1):
         binary,
         rho=1,
         theta=np.pi / 180,
-        threshold=80,
-        minLineLength=40,
+        threshold=65,
+        minLineLength=35,
         maxLineGap=15,
     )
 
@@ -47,13 +49,13 @@ def detect_lines(image_path: str, page: int = 1):
         return lines
 
     for index, segment in enumerate(segments, start=1):
-        x1, y1, x2, y2 = segment[0]
+        x1, y1, x2, y2 = segment.reshape(-1)
 
         length = float(
             np.hypot(x2 - x1, y2 - y1)
         )
 
-        if length < 40:
+        if length < 35:
             continue
 
         lines.append({
@@ -69,20 +71,35 @@ def detect_lines(image_path: str, page: int = 1):
 
     return lines
 
-def filter_line_candidates(lines, image_width, image_height):
+
+def _point_inside_box(point, bbox, pad=0):
+    px, py = point
+    x1, y1, x2, y2 = bbox
+    return (x1 - pad) <= px <= (x2 + pad) and (y1 - pad) <= py <= (y2 + pad)
+
+
+def filter_line_candidates(
+    lines,
+    image_width,
+    image_height,
+    symbols=None,
+    ocr_data=None,
+):
     """
     Remove obvious non-process-line candidates.
 
-    Filtering is based on geometry, not on specific P&ID coordinates:
+    Filtering is based on geometry (and optionally symbol/OCR containment),
+    not on specific P&ID coordinates:
     - remove very short segments
-    - remove segments that are far from horizontal/vertical orientation
+    - remove segments far from horizontal/vertical orientation
     - remove segments lying on the page border
+    - remove segments wholly enclosed inside an OCR text box or a single symbol bbox
     """
 
     filtered = []
 
-    min_length = 60
-    orientation_tolerance = 5
+    min_length = 45
+    orientation_tolerance = 8
     border_margin_x = image_width * 0.02
     border_margin_y = image_height * 0.02
 
@@ -121,9 +138,33 @@ def filter_line_candidates(lines, image_width, image_height):
         if near_left or near_right or near_top or near_bottom:
             continue
 
+        # 4. Remove segments wholly inside a single symbol bounding box
+        #    (these are symbol outline edges, not connecting lines).
+        if symbols:
+            enclosed_in_symbol = any(
+                _point_inside_box((x1, y1), sym["bbox"], pad=6)
+                and _point_inside_box((x2, y2), sym["bbox"], pad=6)
+                for sym in symbols
+                if isinstance(sym.get("bbox"), list) and len(sym["bbox"]) == 4
+            )
+            if enclosed_in_symbol:
+                continue
+
+        # 5. Remove segments wholly inside an OCR text box (text underlines/strokes).
+        if ocr_data:
+            enclosed_in_ocr = any(
+                _point_inside_box((x1, y1), item["bbox"], pad=12)
+                and _point_inside_box((x2, y2), item["bbox"], pad=12)
+                for item in ocr_data
+                if isinstance(item.get("bbox"), list) and len(item["bbox"]) == 4
+            )
+            if enclosed_in_ocr:
+                continue
+
         filtered.append(line)
 
     return filtered
+
 
 def merge_line_segments(lines, coordinate_tolerance=10, gap_tolerance=30):
     """
@@ -281,11 +322,11 @@ def merge_line_segments(lines, coordinate_tolerance=10, gap_tolerance=30):
             "points": [
                 [
                     int(segment["x_start"]),
-                    int(segment["y"])
+                    int(segment["y"]),
                 ],
                 [
                     int(segment["x_end"]),
-                    int(segment["y"])
+                    int(segment["y"]),
                 ],
             ],
             "line_type": "unknown",
@@ -300,11 +341,11 @@ def merge_line_segments(lines, coordinate_tolerance=10, gap_tolerance=30):
             "points": [
                 [
                     int(segment["x"]),
-                    int(segment["y_start"])
+                    int(segment["y_start"]),
                 ],
                 [
                     int(segment["x"]),
-                    int(segment["y_end"])
+                    int(segment["y_end"]),
                 ],
             ],
             "line_type": "unknown",
@@ -314,6 +355,77 @@ def merge_line_segments(lines, coordinate_tolerance=10, gap_tolerance=30):
         line_number += 1
 
     return merged_lines
+
+
+def _point_to_segment_distance(point, seg_a, seg_b):
+    px, py = point
+    x1, y1 = seg_a
+    x2, y2 = seg_b
+
+    dx = x2 - x1
+    dy = y2 - y1
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq == 0:
+        return float(np.hypot(px - x1, py - y1)), 0.0
+
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg_len_sq))
+    proj_x = x1 + t * dx
+    proj_y = y1 + t * dy
+    return float(np.hypot(px - proj_x, py - proj_y)), t
+
+
+def associate_lines_with_lines(lines, max_distance=15):
+    """
+    Detect line-to-line T-junctions and shared-endpoint corners.
+
+    Emits:
+      - relation="taps_line" when an endpoint of source_id terminates on target_id's interior
+      - relation="connects_line" when two lines meet at their endpoints (L-bend)
+    """
+    associations = []
+    seen = set()
+
+    for i, line_a in enumerate(lines):
+        if len(line_a.get("points", [])) < 2:
+            continue
+        a1, a2 = line_a["points"][0], line_a["points"][-1]
+
+        for j, line_b in enumerate(lines):
+            if i == j or len(line_b.get("points", [])) < 2:
+                continue
+            b1, b2 = line_b["points"][0], line_b["points"][-1]
+
+            for ep_a in (a1, a2):
+                dist, t = _point_to_segment_distance(ep_a, b1, b2)
+                if dist > max_distance:
+                    continue
+
+                conf = round(max(0.0, min(1.0, 1.0 / (1.0 + dist))), 3)
+
+                if 0.05 < t < 0.95:
+                    key = (line_a["id"], line_b["id"], "taps_line")
+                    if key not in seen:
+                        seen.add(key)
+                        associations.append({
+                            "source_id": line_a["id"],
+                            "target_id": line_b["id"],
+                            "relation": "taps_line",
+                            "confidence": conf,
+                        })
+                else:
+                    if i < j:
+                        key = (line_a["id"], line_b["id"], "connects_line")
+                        if key not in seen:
+                            seen.add(key)
+                            associations.append({
+                                "source_id": line_a["id"],
+                                "target_id": line_b["id"],
+                                "relation": "connects_line",
+                                "confidence": conf,
+                            })
+
+    return associations
+
 
 def associate_lines_with_symbols(lines, symbols, max_distance=40):
     """
@@ -353,7 +465,7 @@ def associate_lines_with_symbols(lines, symbols, max_distance=40):
             for symbol in symbols:
                 distance = point_to_bbox_distance(
                     endpoint,
-                    symbol["bbox"]
+                    symbol["bbox"],
                 )
 
                 if distance > max_distance:
@@ -365,7 +477,8 @@ def associate_lines_with_symbols(lines, symbols, max_distance=40):
                 if not validate_endpoint_connection(
                     endpoint,
                     other_endpoint,
-                    symbol["bbox"]
+                    symbol["bbox"],
+                    tolerance=max(18, min(max_distance, 25)),
                 ):
                     continue
 
@@ -402,21 +515,99 @@ def associate_lines_with_symbols(lines, symbols, max_distance=40):
                             0.0,
                             min(
                                 1.0,
-                                1.0 / (1.0 + match["distance"])
-                            )
+                                1.0 / (1.0 + match["distance"]),
+                            ),
                         ),
-                        3
-                    )
+                        3,
+                    ),
                 })
 
     return associations
+
+
+def classify_line_types(lines, associations, symbols):
+    """
+    Conservatively classify line candidates using detected symbol endpoints.
+
+    A line is classified as:
+    - instrument: all associated endpoint symbols are instrument-like
+    - process: all associated endpoint symbols are equipment-like
+    - unknown: no associations or mixed evidence
+
+    This does not infer connectivity or create graph edges.
+    """
+    instrument_classes = {
+        "instrument",
+        "transmitter",
+        "sensor",
+        "controller",
+        "indicator",
+        "analyzer",
+        "switch",
+    }
+
+    symbols_by_id = {
+        str(symbol.get("id")): symbol
+        for symbol in symbols
+        if symbol.get("id") is not None
+    }
+
+    line_symbols = {}
+    for association in associations:
+        if association.get("relation") not in (None, "connects_from", "connects_to"):
+            continue
+        line_id = association.get("source_id")
+        symbol_id = association.get("target_id")
+        if line_id is None or symbol_id is None:
+            continue
+        line_symbols.setdefault(str(line_id), set()).add(str(symbol_id))
+
+    for line in lines:
+        linked_ids = line_symbols.get(str(line.get("id")), set())
+        linked_symbols = [
+            symbols_by_id[symbol_id]
+            for symbol_id in linked_ids
+            if symbol_id in symbols_by_id
+        ]
+
+        if not linked_symbols:
+            line["line_type"] = "unknown"
+            line["classification_reason"] = "no_symbol_endpoint_association"
+            continue
+
+        classes = set()
+        for symbol in linked_symbols:
+            raw_class = (
+                symbol.get("class_name")
+                or symbol.get("class")
+                or symbol.get("type")
+                or ""
+            )
+            classes.add(str(raw_class).strip().lower())
+
+        instrument_flags = [
+            any(name in symbol_class for name in instrument_classes)
+            for symbol_class in classes
+        ]
+
+        if all(instrument_flags):
+            line["line_type"] = "instrument"
+            line["classification_reason"] = "instrument_symbol_associations"
+        elif not any(instrument_flags):
+            line["line_type"] = "process"
+            line["classification_reason"] = "equipment_symbol_associations"
+        else:
+            line["line_type"] = "unknown"
+            line["classification_reason"] = "mixed_symbol_associations"
+
+    return lines
 
 
 def validate_endpoint_connection(
     endpoint,
     other_endpoint,
     bbox,
-    tolerance=15
+    tolerance=15,
 ):
     """
     Validate whether a line endpoint represents a real connection
@@ -425,10 +616,10 @@ def validate_endpoint_connection(
     Rules:
     1. The endpoint may be slightly inside the bbox, but must be
        close to one of its boundaries.
-    2. The line must approach the symbol from that boundary's direction.
+    2. The line must approach the symbol from that boundary's outside side.
     3. An endpoint deep inside the bbox is rejected.
     4. An endpoint outside the bbox is accepted only when it is
-       close to a valid boundary and approaches it correctly.
+       close to a valid boundary and extends away from it.
     """
 
     px, py = endpoint
@@ -436,135 +627,66 @@ def validate_endpoint_connection(
 
     x1, y1, x2, y2 = bbox
 
-    # --------------------------------------------------
-    # Determine line orientation
-    # --------------------------------------------------
-
     dx = ox - px
     dy = oy - py
 
     horizontal = abs(dx) >= abs(dy)
 
-    # --------------------------------------------------
-    # Horizontal line
-    # --------------------------------------------------
-
     if horizontal:
-
-        # The endpoint must be vertically aligned with
-        # the symbol bbox.
-        if not (
-            y1 - tolerance
-            <= py
-            <= y2 + tolerance
-        ):
+        if not (y1 - tolerance <= py <= y2 + tolerance):
             return False
 
-        # ----------------------------------------------
-        # Endpoint is inside bbox
-        # ----------------------------------------------
-
+        # Endpoint is inside bbox horizontally
         if x1 <= px <= x2:
-
             distance_left = px - x1
             distance_right = x2 - px
 
-            # Close to LEFT boundary.
-            #
-            # The other endpoint must be to the LEFT,
-            # meaning the line approaches the symbol
-            # from the left side.
-            if distance_left <= tolerance:
+            if distance_left <= tolerance and ox < px:
+                return True
 
-                if ox < px:
-                    return True
-
-            # Close to RIGHT boundary.
-            #
-            # The other endpoint must be to the RIGHT.
-            if distance_right <= tolerance:
-
-                if ox > px:
-                    return True
+            if distance_right <= tolerance and ox > px:
+                return True
 
             return False
 
-        # ----------------------------------------------
-        # Endpoint is outside bbox
-        # ----------------------------------------------
-
-        # Endpoint is LEFT of bbox.
+        # Endpoint is LEFT of bbox (approaches from left -> other endpoint is further left)
         if px < x1:
-
-            if x1 - px <= tolerance and ox > px:
+            if x1 - px <= tolerance and ox < px:
                 return True
 
-        # Endpoint is RIGHT of bbox.
+        # Endpoint is RIGHT of bbox (approaches from right -> other endpoint is further right)
         if px > x2:
-
-            if px - x2 <= tolerance and ox < px:
+            if px - x2 <= tolerance and ox > px:
                 return True
-
-    # --------------------------------------------------
-    # Vertical line
-    # --------------------------------------------------
 
     else:
-
-        # The endpoint must be horizontally aligned with
-        # the symbol bbox.
-        if not (
-            x1 - tolerance
-            <= px
-            <= x2 + tolerance
-        ):
+        if not (x1 - tolerance <= px <= x2 + tolerance):
             return False
 
-        # ----------------------------------------------
-        # Endpoint is inside bbox
-        # ----------------------------------------------
-
+        # Endpoint is inside bbox vertically
         if y1 <= py <= y2:
-
             distance_top = py - y1
             distance_bottom = y2 - py
 
-            # Close to TOP boundary.
-            #
-            # The other endpoint must be ABOVE.
-            if distance_top <= tolerance:
+            if distance_top <= tolerance and oy < py:
+                return True
 
-                if oy < py:
-                    return True
-
-            # Close to BOTTOM boundary.
-            #
-            # The other endpoint must be BELOW.
-            if distance_bottom <= tolerance:
-
-                if oy > py:
-                    return True
+            if distance_bottom <= tolerance and oy > py:
+                return True
 
             return False
 
-        # ----------------------------------------------
-        # Endpoint is outside bbox
-        # ----------------------------------------------
-
-        # Endpoint is ABOVE bbox.
+        # Endpoint is ABOVE bbox (approaches from above -> other endpoint is higher up)
         if py < y1:
-
-            if y1 - py <= tolerance and oy > py:
+            if y1 - py <= tolerance and oy < py:
                 return True
 
-        # Endpoint is BELOW bbox.
+        # Endpoint is BELOW bbox (approaches from below -> other endpoint is further below)
         if py > y2:
-
-            if py - y2 <= tolerance and oy < py:
+            if py - y2 <= tolerance and oy > py:
                 return True
 
     return False
-
 
 
 def create_debug_image(image_path: str, lines, output_path: str):
@@ -585,18 +707,18 @@ def create_debug_image(image_path: str, lines, output_path: str):
             (x1, y1),
             (x2, y2),
             (0, 0, 255),
-            2
+            2,
         )
 
     output_path = Path(output_path)
     output_path.parent.mkdir(
         parents=True,
-        exist_ok=True
+        exist_ok=True,
     )
 
     cv2.imwrite(
         str(output_path),
-        image
+        image,
     )
 
     print(f"Debug image saved: {output_path}")
@@ -608,18 +730,18 @@ def save_lines(lines, output_path: str):
     output_path = Path(output_path)
     output_path.parent.mkdir(
         parents=True,
-        exist_ok=True
+        exist_ok=True,
     )
 
     with open(
         output_path,
         "w",
-        encoding="utf-8"
+        encoding="utf-8",
     ) as file:
         json.dump(
             lines,
             file,
-            indent=2
+            indent=2,
         )
 
     print(f"Lines detected: {len(lines)}")
@@ -636,31 +758,29 @@ if __name__ == "__main__":
     parser.add_argument(
         "--input",
         required=True,
-        help="Path to P&ID page image."
+        help="Path to P&ID page image.",
     )
 
     parser.add_argument(
         "--output",
         required=True,
-        help="Path to output lines.json."
+        help="Path to output lines.json.",
     )
 
     parser.add_argument(
         "--page",
         type=int,
         default=1,
-        help="Page number."
+        help="Page number.",
     )
 
     args = parser.parse_args()
 
-    # Step 1: Detect raw line candidates.
     lines = detect_lines(
         args.input,
-        args.page
+        args.page,
     )
 
-    # Step 2: Remove obvious non-process-line candidates.
     image = cv2.imread(args.input)
 
     if image is None:
@@ -673,16 +793,14 @@ if __name__ == "__main__":
     lines = filter_line_candidates(
         lines,
         width,
-        height
+        height,
     )
 
-    # Step 3: Merge fragmented collinear segments.
     lines = merge_line_segments(
         lines
     )
 
-    # Step 4: Save cleaned lines.
     save_lines(
         lines,
-        args.output
+        args.output,
     )

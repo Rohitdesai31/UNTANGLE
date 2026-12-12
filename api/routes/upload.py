@@ -37,6 +37,12 @@ async def upload_job_files(
             pid_file=pid_file,
             io_file=io_file,
         )
+        job_service.update_status(
+            job.id,
+            "uploaded",
+            "Files uploaded successfully.",
+            stage="upload",
+        )
 
     except ValueError as exc:
         raise HTTPException(

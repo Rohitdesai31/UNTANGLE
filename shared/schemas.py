@@ -115,3 +115,8 @@ class Job(BaseModel):
     id: str
     status: str
     message: Optional[str] = None
+    stage: Optional[str] = None
+    error: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    partial_output: Optional[bool] = None

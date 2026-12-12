@@ -6,16 +6,32 @@ from pathlib import Path
 import pymupdf
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
+from PIL import Image
+
+from api.services.validation_service import validate_job_id
 
 
-UPLOAD_DIR = Path("data/uploads")
-INTERMEDIATE_DIR = Path("data/intermediate")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+UPLOAD_DIR = PROJECT_ROOT / "data" / "uploads"
+INTERMEDIATE_DIR = PROJECT_ROOT / "data" / "intermediate"
+
+RENDER_SCALE = 2
 
 
 router = APIRouter(
     prefix="/jobs",
     tags=["analysis"],
 )
+
+
+def _ensure_valid_job_id(job_id: str) -> None:
+    try:
+        validate_job_id(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
 
 def get_pid_path(job_id: str) -> Path:
@@ -26,19 +42,30 @@ def get_intermediate_dir(job_id: str) -> Path:
     return INTERMEDIATE_DIR / job_id
 
 
-def load_json_if_exists(path: Path) -> list | dict:
-    if not path.exists():
-        return []
-
+def _load_required_json(path: Path) -> list | dict | None:
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
     try:
         with path.open("r", encoding="utf-8") as file:
             return json.load(file)
     except (json.JSONDecodeError, OSError):
-        return []
+        return None
+
+
+def _find_rendered_page_image(intermediate_dir: Path, page_number: int) -> Path | None:
+    candidates = [
+        intermediate_dir / f"page_{page_number}.png",
+        intermediate_dir / "pages" / f"page_{page_number}.png",
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
 
 
 @router.get("/{job_id}/analysis")
 def get_analysis(job_id: str) -> dict:
+    _ensure_valid_job_id(job_id)
     pid_path = get_pid_path(job_id)
 
     if not pid_path.exists():
@@ -49,23 +76,57 @@ def get_analysis(job_id: str) -> dict:
 
     intermediate_dir = get_intermediate_dir(job_id)
 
-    symbols = load_json_if_exists(
-        intermediate_dir / "symbols.json"
-    )
+    required_files = {
+        "symbols": "symbols.json",
+        "ocr": "ocr.json",
+        "lines": "lines.json",
+    }
 
-    ocr = load_json_if_exists(
-        intermediate_dir / "ocr.json"
-    )
+    loaded: dict[str, list | dict] = {}
+    missing_or_invalid: list[str] = []
 
-    lines = load_json_if_exists(
-        intermediate_dir / "lines.json"
-    )
+    for key, filename in required_files.items():
+        data = _load_required_json(intermediate_dir / filename)
+        if data is None:
+            missing_or_invalid.append(filename)
+        else:
+            loaded[key] = data
+
+    if missing_or_invalid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": (
+                    "P&ID analysis outputs are missing or incomplete: "
+                    + ", ".join(missing_or_invalid)
+                ),
+                "missing_files": missing_or_invalid,
+            },
+        )
+
+    associations = _load_required_json(intermediate_dir / "associations.json")
+    if not isinstance(associations, list):
+        associations = []
+
+    lines = loaded["lines"] if isinstance(loaded["lines"], list) else []
+    line_counts = {
+        "total": len(lines),
+        "process": sum(1 for line in lines if line.get("line_type") == "process"),
+        "instrument": sum(1 for line in lines if line.get("line_type") == "instrument"),
+        "unknown": sum(
+            1
+            for line in lines
+            if line.get("line_type") not in ("process", "instrument")
+        ),
+    }
 
     return {
         "job_id": job_id,
-        "symbols": symbols,
-        "ocr": ocr,
+        "symbols": loaded["symbols"],
+        "ocr": loaded["ocr"],
         "lines": lines,
+        "associations": associations,
+        "line_counts": line_counts,
     }
 
 
@@ -74,7 +135,7 @@ def get_analysis_page(
     job_id: str,
     page_number: int,
 ) -> dict:
-
+    _ensure_valid_job_id(job_id)
     pid_path = get_pid_path(job_id)
 
     if not pid_path.exists():
@@ -93,7 +154,6 @@ def get_analysis_page(
 
     try:
         document = pymupdf.open(pid_path)
-
         page_count = len(document)
 
         if page_number > page_count:
@@ -103,13 +163,30 @@ def get_analysis_page(
             )
 
         page = document[page_number - 1]
+        pdf_width = float(page.rect.width)
+        pdf_height = float(page.rect.height)
+
+        # Match the rendered image pixel space used by M1 detections (Matrix(2, 2)).
+        width: int
+        height: int
+        intermediate_dir = get_intermediate_dir(job_id)
+        existing_img = _find_rendered_page_image(intermediate_dir, page_number)
+        if existing_img is not None:
+            with Image.open(existing_img) as img:
+                width, height = img.size
+        else:
+            width = int(round(pdf_width * RENDER_SCALE))
+            height = int(round(pdf_height * RENDER_SCALE))
 
         return {
             "job_id": job_id,
             "page_number": page_number,
             "page_count": page_count,
-            "width": page.rect.width,
-            "height": page.rect.height,
+            "width": width,
+            "height": height,
+            "pdf_width": pdf_width,
+            "pdf_height": pdf_height,
+            "scale": RENDER_SCALE,
             "image_url": (
                 f"/api/jobs/{job_id}/analysis/"
                 f"page/{page_number}/image"
@@ -135,7 +212,7 @@ def get_analysis_page_image(
     job_id: str,
     page_number: int,
 ) -> FileResponse:
-
+    _ensure_valid_job_id(job_id)
     pid_path = get_pid_path(job_id)
 
     if not pid_path.exists():
@@ -150,21 +227,19 @@ def get_analysis_page_image(
             detail="Page number must start from 1.",
         )
 
-    output_dir = (
-        INTERMEDIATE_DIR
-        / job_id
-        / "pages"
-    )
+    intermediate_dir = get_intermediate_dir(job_id)
+    existing_img = _find_rendered_page_image(intermediate_dir, page_number)
+    if existing_img is not None:
+        return FileResponse(
+            path=existing_img,
+            media_type="image/png",
+            filename=f"page_{page_number}.png",
+            content_disposition_type="inline",
+        )
 
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    output_path = (
-        output_dir
-        / f"page_{page_number}.png"
-    )
+    output_dir = intermediate_dir / "pages"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"page_{page_number}.png"
 
     document = None
 
@@ -178,16 +253,9 @@ def get_analysis_page_image(
             )
 
         page = document[page_number - 1]
-
-        if not output_path.exists():
-            matrix = pymupdf.Matrix(2, 2)
-
-            pixmap = page.get_pixmap(
-                matrix=matrix,
-                alpha=False,
-            )
-
-            pixmap.save(output_path)
+        matrix = pymupdf.Matrix(RENDER_SCALE, RENDER_SCALE)
+        pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+        pixmap.save(output_path)
 
     except HTTPException:
         raise

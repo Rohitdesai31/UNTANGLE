@@ -1,5 +1,4 @@
 fastapi
-uvicorn
 pydantic
 python-multipart
 numpy
@@ -12,3 +11,8 @@ pillow
 reportlab
 httpx
 pytest
+torch
+torchvision
+ultralytics
+easyocr
+uvicorn[standard]

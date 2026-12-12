@@ -1,0 +1,17 @@
+.venv
+.git
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+ui/node_modules
+ui/dist
+data/uploads/*
+data/intermediate/*
+data/outputs/*
+data/jobs/*
+data - Copy
+!data/uploads/.gitkeep
+!data/intermediate/.gitkeep
+!data/outputs/.gitkeep

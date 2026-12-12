@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-BASE_INTERMEDIATE_DIR = Path("data/intermediate")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+BASE_INTERMEDIATE_DIR = PROJECT_ROOT / "data" / "intermediate"
 
 
 class M1ContractError(ValueError):

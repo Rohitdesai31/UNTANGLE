@@ -1,4 +1,5 @@
-const API_BASE_URL = "http://127.0.0.1:8000/api";
+const API_BASE_URL =
+  import.meta?.env?.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
 
 
 async function handleResponse(response) {
@@ -25,6 +26,18 @@ export async function createJob() {
     }
   );
 
+  return handleResponse(response);
+}
+
+
+export async function listJobs(statusFilter = "completed", limit = 6) {
+  const params = new URLSearchParams();
+  if (statusFilter) {
+    params.set("status", statusFilter);
+  }
+  params.set("limit", String(limit));
+
+  const response = await fetch(`${API_BASE_URL}/jobs?${params.toString()}`);
   return handleResponse(response);
 }
 
@@ -57,6 +70,27 @@ export async function processJob(jobId) {
     {
       method: "POST",
     }
+  );
+
+  return handleResponse(response);
+}
+
+
+export async function processJobAsync(jobId) {
+  const response = await fetch(
+    `${API_BASE_URL}/jobs/${jobId}/process-async`,
+    {
+      method: "POST",
+    }
+  );
+
+  return handleResponse(response);
+}
+
+
+export async function getJobError(jobId) {
+  const response = await fetch(
+    `${API_BASE_URL}/jobs/${jobId}/error`
   );
 
   return handleResponse(response);

@@ -66,15 +66,17 @@ def test_complete_fixture_pipeline():
 
     assert response.status_code in (200, 201)
 
-    # 3. Process job
+        # 3. Process job
     response = client.post(
         f"/api/jobs/{job_id}/process"
     )
 
+    print("\nPROCESS STATUS:", response.status_code)
+    print("PROCESS RESPONSE:", response.text)
+
     assert response.status_code == 200
 
     process_data = response.json()
-
     assert process_data
 
     # 4. Check job status
@@ -335,3 +337,17 @@ def test_get_corrections_unknown_job_returns_404():
     )
 
     assert response.status_code == 404
+
+
+def test_list_jobs_returns_created_job():
+    client = TestClient(app)
+
+    created = client.post("/api/jobs")
+    assert created.status_code == 201
+    created_id = created.json()["id"]
+
+    response = client.get("/api/jobs?limit=20")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "jobs" in payload
+    assert any(job["id"] == created_id for job in payload["jobs"])
